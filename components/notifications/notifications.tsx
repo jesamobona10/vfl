@@ -1,40 +1,73 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell } from "lucide-react";
 import { EmptyState, LoadingState } from "@/components/shared/skeleton";
 
 export default function Notifications() {
-  const [items, setItems] = useState<any[]>([]);
+  type NotificationItem = {
+    id: number;
+    type: string;
+    payload: Record<string, unknown> | null;
+    title?: string | null;
+    body?: string | null;
+    is_read: boolean;
+    created_at: string;
+  };
+
+  const [items, setItems] = useState<NotificationItem[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  const fetchItems = async () => {
+  const fetchItems = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
+    setError(null);
     try {
       const res = await fetch("/api/notifications", { signal: controller.signal });
-      const body = await res.json();
-      if (res.ok) setItems(body.notifications || []);
+      const body = (await res.json()) as { notifications?: NotificationItem[]; error?: string };
+      if (!res.ok) throw new Error(body.error || "Unable to load notifications.");
+      setItems(Array.isArray(body.notifications) ? body.notifications : []);
     } catch (e) {
       if ((e as Error)?.name === "AbortError") return;
-      // ignore transient network failures; the next poll retries
+      setError(e instanceof Error ? e.message : "Unable to load notifications.");
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchItems();
-    const id = setInterval(fetchItems, 10000);
+    void fetchItems();
+    let interval: ReturnType<typeof setInterval> | null = null;
+    const startPolling = () => {
+      if (interval || document.hidden) return;
+      interval = setInterval(() => void fetchItems(), 60_000);
+    };
+    const stopPolling = () => {
+      if (!interval) return;
+      clearInterval(interval);
+      interval = null;
+    };
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        void fetchItems();
+        startPolling();
+      }
+    };
+    startPolling();
+    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
-      clearInterval(id);
+      stopPolling();
+      document.removeEventListener("visibilitychange", handleVisibility);
       abortRef.current?.abort();
     };
-  }, []);
+  }, [fetchItems]);
 
   const markRead = async (ids: number[]) => {
     try {
@@ -43,8 +76,15 @@ export default function Notifications() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
       });
-      if (res.ok) fetchItems();
-    } catch {}
+      if (res.ok) {
+        setItems((current) => current.map((item) => ids.includes(item.id) ? { ...item, is_read: true } : item));
+      } else {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error || "Unable to mark notifications as read.");
+      }
+    } catch {
+      setError("Unable to mark notifications as read.");
+    }
   };
 
   const unreadCount = items.filter((i) => !i.is_read).length;
@@ -81,20 +121,18 @@ export default function Notifications() {
               </button>
             </div>
             {loading && <LoadingState label="Loading notifications" />}
+            {error && <p className="text-sm text-danger" role="alert">{error}</p>}
             {!loading && items.length === 0 && <EmptyState title="No notifications" />}
             <ul className="space-y-2 max-h-64 overflow-auto">
               {items.map((n) => (
                 <li key={n.id} className={`p-2 rounded ${n.is_read ? "" : "bg-accent/10"}`}>
                   <div className="text-sm">
-                    {n.type === "player_transfer_in" && (
-                      <span>
-                        Player <strong>{n.payload?.player_name}</strong> joined your team.
-                      </span>
-                    )}
-                    {n.type === "player_transfer_out" && (
-                      <span>
-                        Player <strong>{n.payload?.player_name}</strong> left your team.
-                      </span>
+                    {n.title || n.body || (
+                      n.type === "player_transfer_in"
+                        ? <>Player <strong>{String(n.payload?.player_name || "A player")}</strong> joined your team.</>
+                        : n.type === "player_transfer_out"
+                          ? <>Player <strong>{String(n.payload?.player_name || "A player")}</strong> left your team.</>
+                          : "New activity in your organization."
                     )}
                   </div>
                   <div className="text-xs text-muted mt-1 flex items-center justify-between">

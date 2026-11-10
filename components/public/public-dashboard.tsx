@@ -242,34 +242,39 @@ export function PublicDashboard() {
         "postgres_changes",
         { event: "*", schema: "public", table: "fixtures" },
         () => {
-          if (mounted) load();
+          if (mounted && !document.hidden) void load();
         }
       )
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "match_events" },
         () => {
-          if (mounted) load();
+          if (mounted && !document.hidden) void load();
         }
       )
       .on("postgres_changes", { event: "*", schema: "public", table: "seasons" }, () => {
-        if (mounted) load();
+        if (mounted && !document.hidden) void load();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "organization_seasons" }, () => {
-        if (mounted) load();
+        if (mounted && !document.hidden) void load();
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "organizations" }, () => {
-        if (mounted) load();
+        if (mounted && !document.hidden) void load();
       })
       .subscribe();
 
     const poll = setInterval(() => {
-      if (mounted) load();
+      if (mounted && !document.hidden) void load();
     }, 20000);
+    const handleVisibility = () => {
+      if (mounted && !document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       mounted = false;
       clearInterval(poll);
+      document.removeEventListener("visibilitychange", handleVisibility);
       try {
         sb.removeChannel(channel);
       } catch {}
@@ -415,11 +420,18 @@ export function PublicDashboard() {
       .on("postgres_changes", { event: "*", schema: "public", table: "fixtures" }, refresh)
       .on("postgres_changes", { event: "*", schema: "public", table: "match_events" }, refresh)
       .subscribe();
-    const poll = setInterval(refresh, 30000);
+    const poll = setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 30000);
+    const handleVisibility = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       mounted = false;
       clearInterval(poll);
+      document.removeEventListener("visibilitychange", handleVisibility);
       void sb.removeChannel(channel);
     };
   }, [activeCompetitionId, activeCompetitionSeasonId, activePublicSeasonKey, activeStatsKey, section]);

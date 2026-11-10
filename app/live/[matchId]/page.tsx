@@ -33,6 +33,7 @@ export default function LiveMatchPage() {
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [connectionState, setConnectionState] = useState<"connecting" | "live" | "reconnecting" | "offline">("connecting");
 
   const matchHeader = useMemo(() => {
     if (events.length === 0) return null;
@@ -111,17 +112,50 @@ export default function LiveMatchPage() {
           await load();
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (!mounted) return;
+        if (status === "SUBSCRIBED") {
+          setConnectionState("live");
+          reconnectDelay = 1000;
+          return;
+        }
+        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          setConnectionState("reconnecting");
+          scheduleReconnect();
+        }
+      });
 
-    const reconnect = setInterval(() => {
-      if (channel.state !== "joined" && channel.state !== "joining") {
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectDelay = 1000;
+    const scheduleReconnect = () => {
+      if (!mounted || reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (document.hidden) {
+          setConnectionState("offline");
+          return;
+        }
+        setConnectionState("reconnecting");
         sb.realtime.connect();
+        channel.subscribe();
+        reconnectDelay = Math.min(reconnectDelay * 2, 30_000);
+      }, reconnectDelay);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        setConnectionState("offline");
+        return;
       }
-    }, 3000);
+      void load();
+      if (channel.state !== "joined") scheduleReconnect();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       mounted = false;
-      clearInterval(reconnect);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      document.removeEventListener("visibilitychange", handleVisibility);
       sb.removeChannel(channel);
     };
   }, [matchId]);
@@ -140,6 +174,11 @@ export default function LiveMatchPage() {
             </span>
             <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-surface-2 text-ink-2">
               {matchHeader.status}
+            </span>
+          </div>
+          <div className="mt-3 text-center text-xs text-ink-3" role="status" aria-live="polite">
+            <span className={connectionState === "live" ? "text-success" : connectionState === "offline" ? "text-warning" : "text-warning"}>
+              {connectionState === "live" ? "Live updates connected" : connectionState === "offline" ? "Updates paused while this tab is hidden" : "Reconnecting live updates…"}
             </span>
           </div>
           <div className="flex items-center justify-center gap-4 sm:gap-6">
