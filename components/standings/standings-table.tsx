@@ -15,13 +15,15 @@ import { useToast } from "@/components/ui/toast";
 
 function computeForm(
   teamId: number,
-  fixtures: ReturnType<typeof useAppStore.getState>["fixtures"]
+  fixtures: ReturnType<typeof useAppStore.getState>["fixtures"],
+  limit?: number
 ): string[] {
-  const teamMatches = completedMatches(fixtures)
-    .filter((m) => m.homeId === teamId || m.awayId === teamId)
-    .slice(-5);
+  const teamMatches = completedMatches(fixtures).filter(
+    (m) => m.homeId === teamId || m.awayId === teamId
+  );
+  const recent = typeof limit === "number" ? teamMatches.slice(-limit) : teamMatches;
 
-  return teamMatches.map((m) => {
+  return recent.map((m) => {
     const homeWin = m.homeScore! > m.awayScore!;
     const awayWin = m.awayScore! > m.homeScore!;
     if (teamId === m.homeId) return homeWin ? "W" : awayWin ? "L" : "D";
@@ -29,7 +31,7 @@ function computeForm(
   });
 }
 
-function FormGuide({ form }: { form: string[] }) {
+function FormGuide({ form, compact = false }: { form: string[]; compact?: boolean }) {
   if (!form.length) return <span className="text-muted">—</span>;
 
   const colors: Record<string, string> = {
@@ -39,11 +41,16 @@ function FormGuide({ form }: { form: string[] }) {
   };
 
   return (
-    <span className="flex items-center gap-1 justify-center" role="img" aria-label={`Form: ${form.join(", ")}`}>
+    <span
+      className={`flex flex-wrap items-center gap-1 ${compact ? "justify-center" : "justify-start"}`}
+      role="img"
+      aria-label={`Form: ${form.join(", ")}`}
+      title={form.join(" ")}
+    >
       {form.map((r, i) => (
         <span
           key={i}
-          className={`inline-flex items-center justify-center w-5 h-5 rounded text-xs font-bold ${
+          className={`inline-flex shrink-0 items-center justify-center w-5 h-5 rounded text-xs font-bold ${
             colors[r] || "bg-muted/20 text-muted"
           }`}
         >
@@ -101,13 +108,18 @@ export function StandingsTable({
       }))
     : calculateStandings(teams, fixtures);
 
-  const rows: (StandingRow & { formArr: string[] })[] = standings.map((row) => {
+  const rows: (StandingRow & { formArr: string[]; streak: string })[] = standings.map((row) => {
     const formArr = computeForm(row.id, fixtures);
+    const last = formArr[formArr.length - 1];
+    let streakCount = 0;
+    for (let i = formArr.length - 1; i >= 0 && formArr[i] === last; i -= 1) streakCount += 1;
+    const streak = last ? `${last}${streakCount}` : "—";
     return {
       ...row,
       formArr,
       form: formArr.join(""),
-    } as StandingRow & { formArr: string[] };
+      streak,
+    } as StandingRow & { formArr: string[]; streak: string };
   });
 
   useEffect(() => {
@@ -268,8 +280,8 @@ export function StandingsTable({
               {team.gd > 0 ? `+${team.gd}` : team.gd}
             </td>
             <td className="px-5 py-3 text-center font-bold">{team.points}</td>
-            <td className="px-5 py-3">
-              <FormGuide form={team.formArr} />
+            <td className="px-5 py-3 min-w-[12rem]">
+              <FormGuide form={overviewMode ? team.formArr.slice(-5) : team.formArr} />
             </td>
             {showAdvanced && !overviewMode && (
               <>
@@ -287,11 +299,11 @@ export function StandingsTable({
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
                   <div className="bg-surface p-3 rounded-lg">
                     <p className="text-xs text-muted uppercase tracking-wider">Last 5</p>
-                    <FormGuide form={team.formArr} />
+                    <FormGuide form={team.formArr.slice(-5)} compact />
                   </div>
                   <div className="bg-surface p-3 rounded-lg">
                     <p className="text-xs text-muted uppercase tracking-wider">Streak</p>
-                    <p className="font-semibold">{team.formArr.join("") || "—"}</p>
+                    <p className="font-semibold">{team.streak}</p>
                   </div>
                   <div className="bg-surface p-3 rounded-lg">
                     <p className="text-xs text-muted uppercase tracking-wider">Home / Away</p>
@@ -458,7 +470,8 @@ export function StandingsTable({
                 <div className="bg-surface-2 rounded p-2"><p className="font-bold text-danger">{team.lost}</p><p className="text-xs text-muted">L</p></div>
                 <div className="bg-surface-2 rounded p-2"><p className="font-bold">{team.gd > 0 ? `+${team.gd}` : team.gd}</p><p className="text-xs text-muted">GD</p></div>
               </div>
-              <div className="mt-2 flex items-center justify-center">
+              <div className="mt-2">
+                <p className="mb-1 text-center text-[11px] font-semibold uppercase tracking-wider text-muted">Form (all games)</p>
                 <FormGuide form={team.formArr} />
               </div>
             </div>
